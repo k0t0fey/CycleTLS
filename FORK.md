@@ -21,10 +21,16 @@ GPL-3.0-only; see LICENSE. Original authorship notices are retained.
   and connection WINDOW_UPDATE, and its last field sets the pseudo-header order.
   Upstream parsed the option but fhttp's Navigator preset replaced it on every
   connection. PRIORITY frames are not parsed; Chrome sends none.
+- Since `2.0.5-ic.5`, the optional `taskName` of `initCycleTLS` adds
+  `--task=<taskName>` to the helper command line. The helper ignores it; a
+  restarted owner can find and stop helpers left by a terminated worker.
+  Only letters, digits, `_`, `.` and `-` are accepted, because the helper
+  starts through a shell outside Windows. Clients on one port share the helper
+  and the label of the first client.
 
 ClientHello/JA3, regular header ordering, HTTP/2 settings when `http2Fingerprint`
-is not set, certificate validation, the public JavaScript API, and the
-WebSocket protocol are unchanged.
+is not set, certificate validation, and the WebSocket protocol are unchanged.
+The JavaScript API is unchanged except for the added optional `taskName`.
 Dependency versions in Go modules are unchanged; only toolchain directives pin
 Go 1.24.13.
 
@@ -40,6 +46,7 @@ The changes are preserved as separate commits for upstream review and rebasing:
 - [Cover transport cancellation error envelopes and no-reuse cleanup](https://github.com/k0t0fey/CycleTLS/commit/5fddec306efd19bc0ef2baf532069c45b12c030a)
 - [Build and validate the scoped package with seven pinned helpers](https://github.com/k0t0fey/CycleTLS/commit/018764588133f03018667950047bf6fce996c93a)
 - [Apply http2Fingerprint to HTTP/2 SETTINGS and WINDOW_UPDATE](https://github.com/k0t0fey/CycleTLS/commit/9b9a5dadf64a9f37abeaaf4436239e6b48043a7f)
+- [Add taskName to label the helper process by command line](https://github.com/k0t0fey/CycleTLS/commit/966d4f66d6aa225f07f162d05054b42ee008d9b0)
 
 The initial `2.0.5-ic.2` release is publicly available from npm and GitHub Releases.
 Its public package passed the Linux and Windows consumer checks.
@@ -53,14 +60,15 @@ applied this tag only to some files; the remaining integration files received
 the same tag to keep the mandatory gate independent of external services.
 External Jest tests are not part of the release gate.
 
-`npm ci && npx tsc` builds the unchanged SDK. `node scripts/build-native.mjs`
+`npm ci && npx tsc` builds the SDK. `node scripts/build-native.mjs`
 builds all seven platforms with Go 1.24.13, CGO disabled, `-trimpath` and
 `-buildvcs=false`. The release workflow builds twice and compares checksums.
 
 `node scripts/smoke-local.cjs` performs ten HTTPS requests through one helper
 and checks that no server connections remain after each response. Its existing
 upstream test certificate and disabled certificate validation are restricted
-to the loopback fixture.
+to the loopback fixture. It then starts a helper with `taskName`, finds it by
+command line and checks that unsafe labels are rejected.
 
 ## Release procedure
 
@@ -75,7 +83,7 @@ to the loopback fixture.
 4. Set matching versions in package.json and package-lock.json. Review the diff,
    local tests, seven binary checksums, package contents and Linux/Windows smoke.
 5. Merge without squash to preserve the individual fixes. Create a new immutable
-   tag matching the package version, for example `v2.0.5-ic.4`.
+   tag matching the package version, for example `v2.0.5-ic.5`.
 6. `ic-release.yml` publishes the packed artifact with provenance after all gates
    pass, then creates a GitHub Release containing the tarball and checksums.
    Publication and tags must never be overwritten.
