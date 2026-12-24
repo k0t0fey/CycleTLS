@@ -130,12 +130,13 @@ class InstanceManager {
     port: number,
     debug: boolean,
     timeout: number,
-    executablePath?: string
+    executablePath?: string,
+    taskName?: string
   ): Promise<SharedInstance> {
     let sharedInstance = this.sharedInstances.get(port);
     
     if (!sharedInstance) {
-      sharedInstance = new SharedInstance(port, debug, timeout, executablePath);
+      sharedInstance = new SharedInstance(port, debug, timeout, executablePath, taskName);
       this.sharedInstances.set(port, sharedInstance);
       
       // Initialize the shared instance
@@ -169,18 +170,20 @@ class SharedInstance extends EventEmitter {
   private debug: boolean;
   private timeout: number;
   private executablePath?: string;
+  private taskName?: string;
   private isHost: boolean = false;
   private connectionTimeout: NodeJS.Timeout | null = null;
   private failedInitialization: boolean = false;
   private isShuttingDown: boolean = false;
   private httpServer: http.Server | null = null;
 
-  constructor(port: number, debug: boolean, timeout: number, executablePath?: string) {
+  constructor(port: number, debug: boolean, timeout: number, executablePath?: string, taskName?: string) {
     super();
     this.port = port;
     this.debug = debug;
     this.timeout = timeout;
     this.executablePath = executablePath;
+    this.taskName = taskName;
   }
 
   async initialize(): Promise<void> {
@@ -272,7 +275,14 @@ class SharedInstance extends EventEmitter {
         cwd: path.dirname(execPath)
       };
       
-      this.child = spawn(execPath, [], spawnOptions);
+      // The helper ignores its arguments; the label only makes the process findable by
+      // command line (pkill -f, Win32_Process) after its owner has been terminated.
+      const args = this.taskName ? [`--task=${this.taskName}`] : [];
+      // With a shell the label joins the command: Node deprecates shell + args (DEP0190).
+      // initCycleTLS allows only shell-safe characters in it.
+      this.child = spawnOptions.shell
+        ? spawn([execPath, ...args].join(" "), [], spawnOptions)
+        : spawn(execPath, args, spawnOptions);
       
       this.child.stdout.on("data", (stdout) => {
         console.log(stdout.toString());
@@ -1077,18 +1087,27 @@ const initCycleTLS = async (
     timeout?: number;
     executablePath?: string;
     autoExit?: boolean;
+    /**
+     * Adds `--task=<taskName>` to the helper command line. Letters, digits, `_`, `.` and `-`.
+     * Clients on one port share one helper: the first client's label is used.
+     */
+    taskName?: string;
   } = {}
 ): Promise<CycleTLSClient> => {
-  let { port, debug, timeout, executablePath, autoExit = true } = initOptions;
+  let { port, debug, timeout, executablePath, autoExit = true, taskName } = initOptions;
 
   if (!port) port = 9119;
   if (!debug) debug = false;
   if (!timeout) timeout = 20000;
+  // The label is part of a shell command on every platform except Windows
+  if (taskName !== undefined && !/^[\w.-]+$/.test(taskName)) {
+    throw new Error("CycleTLS taskName may contain only letters, digits, '_', '.' and '-'");
+  }
 
   try {
     // Get or create shared instance for this port
     const sharedInstance = await InstanceManager.getInstance().getOrCreateSharedInstance(
-      port, debug, timeout, executablePath
+      port, debug, timeout, executablePath, taskName
     );
 
     // Create a new client connected to the shared instance

@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
 const http2 = require('node:http2');
+const {execFileSync} = require('node:child_process');
 const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const listen = server => new Promise((resolve,reject)=>{
   server.once('error',reject);
@@ -42,8 +43,38 @@ async function run(init = require('../dist/index.js')){
     await new Promise(resolve=>server.close(resolve));
   }
 }
+// Command lines of live processes that contain the text, except this script's own query.
+function commandLines(text){
+  if(process.platform==='win32'){
+    const script="Get-CimInstance Win32_Process -Filter \"Name='index.exe'\" | ForEach-Object CommandLine";
+    return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true})
+      .split(/\r?\n/).filter(line=>line.includes(text));
+  }
+  return fs.readdirSync('/proc').filter(name=>/^\d+$/.test(name)).map(pid=>{
+    try{return fs.readFileSync(`/proc/${pid}/cmdline`,'utf8').split('\0').join(' ').trim();}catch{return '';}
+  }).filter(line=>line.includes(text));
+}
+// Not part of run(): ic-consumer.yml calls it with older published versions.
+async function runTaskName(init = require('../dist/index.js')){
+  const taskName=`smoke_task-${process.pid}`;
+  const flag=`--task=${taskName}`;
+  for(const bad of ['','a b','x;id','$(id)','"x"'])
+    await assert.rejects(init({taskName:bad}),/taskName/,`accepted ${JSON.stringify(bad)}`);
+  const probe=net.createServer();
+  const port=await listen(probe);
+  await new Promise(resolve=>probe.close(resolve));
+  const client=await init({port,taskName});
+  try{
+    const lines=commandLines(flag);
+    assert(lines.some(line=>line.endsWith(flag) && /index(\.exe)?"? --task=/.test(line)),`helper is not labelled: ${lines}`);
+  }finally{await client.exit();}
+  const until=Date.now()+5000;
+  while(commandLines(flag).length && Date.now()<until)await delay(100);
+  assert.deepEqual(commandLines(flag),[],'labelled helper survived exit');
+  console.log('PASS: taskName labels the helper process, unsafe labels are rejected, exit stops the helper');
+}
 module.exports = run;
 if(require.main === module){
   const deadline=setTimeout(()=>{console.error('Loopback smoke exceeded 30 seconds');process.exit(1);},30000);
-  run().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>clearTimeout(deadline));
+  run().then(()=>runTaskName()).catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>clearTimeout(deadline));
 }
